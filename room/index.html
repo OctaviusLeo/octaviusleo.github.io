@@ -159,6 +159,19 @@ addEventListener("keyup", (e) => {
 });
 addEventListener("blur", () => { keys = {}; padId = null; setStick(0, 0); });
 
+// Leaving the page takes the robot out at once. Without this a browser can keep the page and its
+// socket alive after the viewer went to another address, and the robot stood in the room until the idle limit.
+addEventListener("pagehide", () => {
+  clearTimeout(retryTimer);
+  const s = ws; ws = null;
+  if (s) {
+    s.onclose = s.onerror = s.onmessage = s.onopen = null;
+    try { if (s.readyState === 1) s.send(JSON.stringify({ t: "leave" })); s.close(); } catch (e) {}
+  }
+  state = "connecting"; show();
+});
+addEventListener("pageshow", (e) => { if (e.persisted) rejoin(); });   // back from the browser's page cache
+
 // about 10 sends a second while the stick is held, one zero on release
 setInterval(() => {
   if (state !== "joined" || !ws || ws.readyState !== 1) return;
