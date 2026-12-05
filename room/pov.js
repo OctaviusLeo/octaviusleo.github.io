@@ -76,7 +76,7 @@
   var RDARK = [0.06, 0.06, 0.08], RLIGHT = [0.92, 0.96, 1.0];
   var WHEEL_PIVOT = 0.09, LEAN_PIVOT = 0.175, WHEEL_R = 0.09;
   var LEAN_MAX_DEG = 10, LEAN_TAU_S = 0.15, ROBOT_SPEED = 1.2;   // VisitorMotion.Speed in Unity
-  var BADGE_Y = 0.70, BADGE_SIZE = 0.2, BADGE_MIN_PX = 13;
+  var BADGE_Y = 0.70, BADGE_SIZE = 0.24, BADGE_MIN_PX = 13;
 
   // ---- Nel: a figure of a few dozen primitives in her own colours and proportions ------------------------------
   // Read from the installed model on 2026-12-05 (qa/reference-passes/character-look/2026-12-03: model-contract.md
