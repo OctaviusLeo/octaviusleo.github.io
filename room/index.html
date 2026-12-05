@@ -8,40 +8,28 @@
   :root { color-scheme: dark; --bg:#14161c; --card:#1d2029; --fg:#e8eaf0; --dim:#9aa1b2; --accent:#6aa9ff; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
-    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: none; }
-  main { max-width: 480px; margin: 0 auto; padding: 16px; min-height: 100%;
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; min-height: 100vh; min-height: 100dvh;
     display: flex; flex-direction: column; gap: 14px; }
-  h1 { font-size: 20px; margin: 4px 0 0; }
-  .card { background: var(--card); border-radius: 14px; padding: 14px; }
-  #status { font-size: 18px; min-height: 28px; display: flex; align-items: center; gap: 10px; }
-  #swatch { width: 28px; height: 28px; border-radius: 8px; border: 2px solid #fff3; display: none; flex: none; }
   .dim { color: var(--dim); font-size: 14px; }
-  button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 0; background: var(--accent);
-    color: #04101f; font-weight: 600; cursor: pointer; display: none; }
   #pad-wrap { display: flex; justify-content: center; padding: 6px 0; }
   #pad { width: 220px; height: 220px; border-radius: 50%; background: #262a36; border: 2px solid #3a4052;
     position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #pad { transition: opacity .2s; }
   #pad.off { opacity: .35; }
   #knob { position: absolute; width: 84px; height: 84px; border-radius: 50%; left: 68px; top: 68px;
     background: var(--accent); opacity: .9; pointer-events: none; }
-  #keys { display: none; }
-  @media (hover: hover) and (pointer: fine) { #keys { display: block; } }
+  #pov { display: none; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; background: #000; }
   footer { margin-top: auto; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Join Nel's room</h1>
-  <div class="card">
-    <div id="status"><span id="swatch"></span><span id="msg">Connecting...</span></div>
-    <button id="rejoin" type="button">Rejoin</button>
-  </div>
+  <canvas id="pov"></canvas>
   <div id="pad-wrap"><div id="pad" class="off" aria-label="Joystick"><div id="knob"></div></div></div>
-  <p id="keys" class="dim">Desktop: use W A S D or the arrow keys.</p>
-  <p class="dim" id="hint">The stream shows your robot a few seconds late (YouTube's delay is under 5 s in
-    ultra-low latency mode and under 10 s in low latency mode). Your robot only moves. It does not talk to Nel.</p>
   <footer class="dim">No account, no cookies, nothing is stored. The connection passes through Cloudflare.</footer>
 </main>
+<script src="pov.js"></script>
 <script>
 "use strict";
 // The one address the page talks to. ?dev=1 on localhost uses the relay on this PC.
@@ -53,9 +41,12 @@ const URL_ = useDev ? DEV_URL : WS_URL;
 const RETRY_MS = 10000, RECONNECT_MS = 2500, SEND_MS = 100;
 
 const $ = (id) => document.getElementById(id);
-const msgEl = $("msg"), swatch = $("swatch"), rejoinBtn = $("rejoin"), pad = $("pad"), knob = $("knob");
+const pad = $("pad"), knob = $("knob");
+const povEl = $("pov"), pov = !!window.NelPov && NelPov.init(povEl);   // false: no pov.js or no WebGL
+let povOn = false, lastLook = 0;   // povOn: the first "state" message has arrived on this join
+const LOOK_MS = 20000;
 
-let ws = null, state = "connecting", retryTimer = null, wantJoin = true, myN = 0;
+let ws = null, state = "connecting", retryTimer = null, wantJoin = true;
 let stick = { x: 0, y: 0 }, lastSentZero = true, peak = null;
 
 function hsv2rgb(h, s, v) {          // same as Unity's Color.HSVToRGB(h, s, v)
@@ -65,13 +56,15 @@ function hsv2rgb(h, s, v) {          // same as Unity's Color.HSVToRGB(h, s, v)
   return "rgb(" + [r, g, b].map((c) => Math.round(c * 255)).join(",") + ")";
 }
 
-function show(text, opts) {
-  opts = opts || {};
-  msgEl.textContent = text;
-  swatch.style.display = opts.color ? "block" : "none";
-  if (opts.color) swatch.style.background = opts.color;
-  rejoinBtn.style.display = opts.rejoin ? "inline-block" : "none";
+// The page has no words (the owner's choice). A state is shown by the joystick alone:
+// dimmed while not joined, normal when joined, and the knob wears the robot's colour.
+function show(color) {
   pad.classList.toggle("off", state !== "joined");
+  knob.style.background = state === "joined" && color ? color : "";
+  if (state !== "joined" && (povOn || (pov && povEl.style.display === "block"))) {
+    if (pov) { NelPov.stop(); povEl.style.display = "none"; }
+    povOn = false;
+  }
 }
 
 function schedule(ms) {
@@ -82,7 +75,7 @@ function schedule(ms) {
 function connect() {
   clearTimeout(retryTimer);
   if (ws) { ws.onclose = ws.onerror = ws.onmessage = ws.onopen = null; try { ws.close(); } catch (e) {} }
-  if (state !== "joined") { state = "connecting"; show("Connecting..."); }
+  if (state !== "joined") { state = "connecting"; show(); }
   let sock;
   try { sock = new WebSocket(URL_); } catch (e) { return fail(); }
   ws = sock;
@@ -90,34 +83,44 @@ function connect() {
   sock.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     if (m.t === "joined") {
-      state = "joined"; myN = m.n;
-      show("You are robot #" + m.n, { color: hsv2rgb(m.hue, 0.65, 0.95) });
+      state = "joined";
+      show(hsv2rgb(+m.hue || 0, 0.65, 0.95));
+      if (pov) { try { NelPov.setMe(m.n, m.hue); } catch (e) { povOn = false; } }
+    } else if (m.t === "state") {
+      if (pov && state === "joined") {
+        if (!povOn) {   // first state of this join: show the view, controls become view-relative
+          povOn = true; povEl.style.display = "block";
+          NelPov.setStick(stick.x, stick.y); NelPov.start();
+        }
+        NelPov.onState(m);
+      }
     } else if (m.t === "full") {
-      state = "full"; show("The room is full. Trying again soon..."); schedule(RETRY_MS);
+      state = "full"; show(); schedule(RETRY_MS);
     } else if (m.t === "closed") {
-      state = "closed"; show("The room is closed right now. Trying again soon..."); schedule(RETRY_MS);
+      state = "closed"; show(); schedule(RETRY_MS);
     } else if (m.t === "slow") {
-      state = "slow"; show("Too many tries. Waiting a minute..."); schedule(60000);
+      state = "slow"; show(); schedule(60000);
     } else if (m.t === "idle") {
-      state = "idle"; wantJoin = false;
-      show("You were removed for being idle.", { rejoin: true });
+      state = "idle"; wantJoin = false; show();   // a touch or a movement key rejoins
     }
   };
   sock.onerror = () => {};
-  sock.onclose = () => {
+  sock.onclose = (ev) => {
     if (ws !== sock) return;
-    if (state === "joined") { state = "connecting"; show("Reconnecting..."); schedule(RECONNECT_MS); }
+    if (ev && ev.code === 1013 && state === "connecting") {   // too many sockets from this address
+      state = "busy"; show(); schedule(30000);   // too many devices on one network
+    } else if (state === "joined") { state = "connecting"; show(); schedule(RECONNECT_MS); }
     else if (state === "connecting") fail();
   };
 }
 
 function fail() {
   state = "closed";
-  show("The room is closed right now. Trying again soon...");
+  show();
   schedule(RETRY_MS);
 }
 
-rejoinBtn.onclick = () => { wantJoin = true; state = "connecting"; show("Connecting..."); connect(); };
+function rejoin() { wantJoin = true; state = "connecting"; show(); connect(); }
 
 // ---- stick: touch pad and keyboard ----
 let padId = null, keys = {};
@@ -125,6 +128,7 @@ function setStick(x, y) {
   const len = Math.hypot(x, y);
   if (len > 1) { x /= len; y /= len; }
   stick = { x, y };
+  if (povOn) NelPov.setStick(x, y);
   if (x !== 0 || y !== 0) peak = stick;   // a quick flick still sends its direction once
   knob.style.left = (68 + x * 68) + "px";
   knob.style.top = (68 - y * 68) + "px";
@@ -133,7 +137,7 @@ function padMove(e) {
   const r = pad.getBoundingClientRect(), R = r.width / 2;
   setStick((e.clientX - (r.left + R)) / (R - 20), -(e.clientY - (r.top + R)) / (R - 20));
 }
-pad.addEventListener("pointerdown", (e) => { padId = e.pointerId; pad.setPointerCapture(e.pointerId); padMove(e); e.preventDefault(); });
+pad.addEventListener("pointerdown", (e) => { if (state === "idle") rejoin(); padId = e.pointerId; pad.setPointerCapture(e.pointerId); padMove(e); e.preventDefault(); });
 pad.addEventListener("pointermove", (e) => { if (e.pointerId === padId) padMove(e); });
 const padEnd = (e) => { if (e.pointerId === padId) { padId = null; setStick(0, 0); } };
 pad.addEventListener("pointerup", padEnd);
@@ -146,6 +150,7 @@ function keyStick() {
 }
 addEventListener("keydown", (e) => {
   const k = KEYMAP[e.key.toLowerCase()]; if (!k) return;
+  if (state === "idle") rejoin();
   keys[k] = true; keyStick(); e.preventDefault();
 });
 addEventListener("keyup", (e) => {
@@ -157,8 +162,13 @@ addEventListener("blur", () => { keys = {}; padId = null; setStick(0, 0); });
 // about 10 sends a second while the stick is held, one zero on release
 setInterval(() => {
   if (state !== "joined" || !ws || ws.readyState !== 1) return;
-  const s = peak || stick;
+  const s = povOn ? NelPov.getStick() : (peak || stick);
   peak = null;
+  const now = Date.now();
+  if (povOn && (stick.x !== 0 || stick.y !== 0) && now - lastLook >= LOOK_MS) {   // turning alone is not a stick: say "look" so the relay keeps us
+    lastLook = now;
+    ws.send(JSON.stringify({ t: "look" }));
+  }
   const zero = s.x === 0 && s.y === 0;
   if (zero && lastSentZero) return;
   ws.send(JSON.stringify({ t: "stick", x: +s.x.toFixed(3), y: +s.y.toFixed(3) }));
