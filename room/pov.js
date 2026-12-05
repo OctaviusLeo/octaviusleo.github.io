@@ -487,6 +487,7 @@
   }
   function stop() {
     running = false;
+    haveYaw = false;   // the next join (an idle rejoin, a Unity restart) looks at Nel again
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
   }
 

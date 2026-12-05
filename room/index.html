@@ -175,7 +175,11 @@ addEventListener("pageshow", (e) => { if (e.persisted) rejoin(); });   // back f
 // about 10 sends a second while the stick is held, one zero on release
 setInterval(() => {
   if (state !== "joined" || !ws || ws.readyState !== 1) return;
-  const s = povOn ? NelPov.getStick() : (peak || stick);
+  let s = peak || stick;
+  if (povOn) {   // the view turns the stick into a world direction; a flick shorter than one send goes through it too
+    if (peak) { NelPov.setStick(peak.x, peak.y); s = NelPov.getStick(); NelPov.setStick(stick.x, stick.y); }
+    else s = NelPov.getStick();
+  }
   peak = null;
   const now = Date.now();
   if (povOn && (stick.x !== 0 || stick.y !== 0) && now - lastLook >= LOOK_MS) {   // turning alone is not a stick: say "look" so the relay keeps us
