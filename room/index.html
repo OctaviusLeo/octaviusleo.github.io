@@ -2,32 +2,252 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
 <title>Join Nel's room</title>
 <style>
-  :root { color-scheme: dark; --bg:#14161c; --card:#1d2029; --fg:#e8eaf0; --dim:#9aa1b2; --accent:#6aa9ff; }
+  /* The page has no words except the privacy line (the owner's choice). A state is a picture, a colour and a motion;
+     the hidden #say line names it for screen readers. Digits belong to the room: the number on the knob. */
+  :root { color-scheme: dark; --bg: #14161c; --panel: #0d0f14; --fg: #e8eaf0; --dim: #8b92a5; --line: #3a4052;
+    --accent: #6aa9ff; --amber: #f5b83d; --red: #ff7a6b; --bot: #8a93a8; --me: #6aa9ff;
+    --pad: clamp(150px, min(32dvh, 62vw), 230px); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
-    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 480px; margin: 0 auto; padding: 16px; min-height: 100vh; min-height: 100dvh;
-    display: flex; flex-direction: column; gap: 14px; }
-  .dim { color: var(--dim); font-size: 14px; }
-  #pad-wrap { display: flex; justify-content: center; padding: 6px 0; }
-  #pad { width: 220px; height: 220px; border-radius: 50%; background: #262a36; border: 2px solid #3a4052;
-    position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
-  #pad { transition: opacity .2s; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    overscroll-behavior: none; touch-action: manipulation;
+    font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { position: fixed; inset: 0; display: grid; gap: 12px;
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: "stage" "controls" "foot"; }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+    clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+  /* ---- the stage: the first-person view, or the picture of the state ---- */
+  #stage { grid-area: stage; position: relative; min-height: 0; border-radius: 16px; overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #1b1e28 0, var(--panel) 70%); }
+  #pov { position: absolute; inset: 0; width: 100%; height: 100%; display: none; transition: filter .3s; }
+  .view #pov { display: block; }
+  .view.hold #pov { filter: saturate(.55) brightness(.75); }
+  #sign { position: absolute; inset: 0; display: grid; place-items: center; }
+  .view #sign { display: none; }
+  #badge { position: relative; width: clamp(120px, 42vmin, 210px); aspect-ratio: 1; }
+  #badge > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .pict { display: none; }
+  [data-state="joining"] .p-joining, [data-state="joined"] .p-joined, [data-state="full"] .p-full,
+  [data-state="closed"] .p-closed, [data-state="idle"] .p-idle, [data-state="busy"] .p-busy,
+  [data-state="slow"] .p-slow { display: block; }
+  #art { inset: 17% !important; width: 66% !important; height: 66% !important; }
+
+  /* The ring around the picture: it turns while the page connects; it drains to the next try when the page
+     tries again by itself (full, closed, busy, slow), with a "round arrow" mark on top. */
+  #ring { --c: var(--accent); --wait: 10000ms; }
+  #ring circle { fill: none; stroke-width: 4; }
+  #ring .track { stroke: #262a36; }
+  #ring .arc { stroke: var(--c); stroke-linecap: round; stroke-dasharray: 289; stroke-dashoffset: 289;
+    transform: rotate(-90deg); transform-origin: 50px 50px; }
+  #ring .again { display: none; }
+  [data-state="joining"] #ring .arc { stroke-dashoffset: 216; animation: spin 1.1s linear infinite; }
+  [data-state="full"] #ring, [data-state="busy"] #ring, [data-state="slow"] #ring { --c: var(--amber); }
+  [data-state="closed"] #ring { --c: var(--red); }
+  [data-state="joined"] #ring, [data-state="idle"] #ring { display: none; }
+  :is([data-state="full"], [data-state="closed"], [data-state="busy"], [data-state="slow"]) #ring .again { display: block; }
+  :is([data-state="full"], [data-state="closed"], [data-state="busy"], [data-state="slow"]) #ring.run .arc {
+    animation: drain var(--wait) linear forwards; }
+  @keyframes spin { to { transform: rotate(270deg); } }
+  @keyframes drain { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 289; } }
+
+  /* the pictures (120 x 120) */
+  .bot-body { fill: var(--bf, var(--bot)); }   /* custom properties reach into the <use> copies */
+  .p-joined { --bf: var(--me); }
+  .dark { fill: #101216; stroke: #4a5166; stroke-width: 2; }
+  .lite { fill: #eaf4ff; }
+  .ink { fill: none; stroke: var(--fg); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  .amber { fill: var(--amber); } .amber-ink { fill: none; stroke: var(--amber); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  .red { fill: var(--red); } .red-ink { fill: none; stroke: var(--red); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  .p-joined .bob { animation: bob 1.6s ease-in-out infinite; transform-origin: 60px 110px; }
+  .p-joining .bob { animation: bob 2.4s ease-in-out infinite; transform-origin: 60px 110px; }
+  @keyframes bob { 50% { transform: translateY(-4px); } }
+  .zz { animation: fade 2.4s ease-in-out infinite; }
+  @keyframes fade { 50% { opacity: .25; } }
+  .tap .ripple { fill: none; stroke: var(--accent); stroke-width: 3; transform-origin: center; transform-box: fill-box;
+    animation: ripple 1.4s ease-out infinite; }
+  .tap .hand { animation: press 1.4s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+  @keyframes ripple { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+  @keyframes press { 0%, 100% { transform: translateY(-3px); } 40% { transform: translateY(2px) scale(.94); } }
+  .sand-top { animation: sandTop 3s linear infinite; transform-origin: 60px 58px; }
+  .sand-bot { animation: sandBot 3s linear infinite; transform-origin: 60px 96px; }
+  .sand-fall { animation: fade 0.6s linear infinite; }
+  @keyframes sandTop { from { transform: scaleY(1); } to { transform: scaleY(.1); } }
+  @keyframes sandBot { from { transform: scaleY(.1); } to { transform: scaleY(1); } }
+  .wave { animation: fade 2s ease-in-out infinite; }
+  .dot { fill: var(--amber); }
+
+  /* the small "reconnecting" mark over a view that is kept during a short drop */
+  #hold { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; display: none; }
+  .view.hold #hold { display: block; }
+  #hold circle { fill: none; stroke-width: 5; }
+  #hold .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 60 200; transform-origin: 20px 20px;
+    animation: spin 1.1s linear infinite; }
+
+  /* ---- the controls ---- */
+  #controls { grid-area: controls; display: flex; align-items: center; justify-content: center; gap: 22px; }
+  #pad { position: relative; flex: none; width: var(--pad); height: var(--pad); border-radius: 50%;
+    background: #262a36; border: 2px solid var(--line); touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none; transition: opacity .2s; outline: none; }
+  #pad:focus-visible { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent); }
   #pad.off { opacity: .35; }
-  #knob { position: absolute; width: 84px; height: 84px; border-radius: 50%; left: 68px; top: 68px;
-    background: var(--accent); opacity: .9; pointer-events: none; }
-  #pov { display: none; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; background: #000; }
-  footer { margin-top: auto; }
+  #knob { position: absolute; left: 50%; top: 50%; width: 38%; height: 38%; border-radius: 50%;
+    transform: translate(-50%, -50%); background: #4b5266; pointer-events: none;
+    display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0, 0, 0, .4); }
+  [data-state="joined"] #knob { background: var(--me); }
+  #num { font-weight: 800; font-size: calc(var(--pad) * .15); color: #101216; font-variant-numeric: tabular-nums;
+    line-height: 1; }
+  #tap { position: absolute; inset: 0; margin: auto; width: 46%; height: 46%; display: none; pointer-events: none; }
+  [data-state="idle"] #tap { display: block; }
+  [data-state="idle"] #pad { border-color: var(--accent); }
+  /* arrow keys: shown only where a keyboard is likely (a fine pointer that can hover) */
+  #keys { display: none; width: 96px; height: 64px; flex: none; }
+  @media (hover: hover) and (pointer: fine) { #keys { display: block; } }
+  #keys rect { fill: #262a36; stroke: var(--line); stroke-width: 2; transition: fill .1s; }
+  #keys path { fill: var(--dim); transition: fill .1s; }
+  #keys .on rect { fill: var(--accent); stroke: var(--accent); }
+  #keys .on path { fill: #101216; }
+  [data-state="idle"] #keys { animation: fade 1.4s ease-in-out infinite; }
+  [data-state="idle"] #keys rect { stroke: var(--accent); }
+
+  footer { grid-area: foot; text-align: center; color: var(--dim); font-size: 12px; }
+
+  /* phone on its side: the view on the left, the stick on the right at the thumb */
+  @media (orientation: landscape) and (max-height: 540px) {
+    :root { --pad: clamp(120px, 54dvh, 210px); }
+    #app { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto;
+      grid-template-areas: "stage controls" "foot foot"; gap: 8px 14px; }
+    #controls { flex-direction: column; gap: 12px; }
+    footer { font-size: 11px; }
+  }
+  /* a desktop or a tablet: a large view, the stick and the keys beside it */
+  @media (min-width: 900px) and (min-height: 560px) {
+    :root { --pad: 230px; }
+    #badge { width: clamp(160px, 34vmin, 280px); }
+    #keys { width: 150px; height: 100px; }
+    #app { grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: minmax(0, 1fr) auto;
+      grid-template-areas: "stage controls" "foot foot"; padding: 20px; gap: 14px 20px; }
+    #controls { flex-direction: column; gap: 26px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bob, .p-joined .bob, .p-joining .bob, .tap .hand, .sand-top, .sand-bot, .sand-fall { animation: none !important; }
+    .tap .ripple { animation: none; opacity: .6; }
+    [data-state="joining"] #ring .arc, #hold .arc { animation: fade 2.4s ease-in-out infinite; }
+    .zz, .wave, [data-state="idle"] #keys { animation-duration: 4s; }
+    #pov { transition: none; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <canvas id="pov"></canvas>
-  <div id="pad-wrap"><div id="pad" class="off" aria-label="Joystick"><div id="knob"></div></div></div>
-  <footer class="dim">No account, no cookies, nothing is stored. The connection passes through Cloudflare.</footer>
+<main id="app" data-state="joining">
+  <div id="stage">
+    <canvas id="pov" aria-hidden="true"></canvas>
+    <div id="sign" aria-hidden="true">
+      <div id="badge">
+        <svg id="ring" viewBox="0 0 100 100">
+          <circle class="track" cx="50" cy="50" r="46"/>
+          <circle class="arc" cx="50" cy="50" r="46"/>
+          <g class="again" transform="translate(50 4)">
+            <circle r="12" fill="#0d0f14"/>
+            <path d="M-5.9 -1 A6 6 0 0 1 5.2 -3 M5.9 1 A6 6 0 0 1 -5.2 3" fill="none" stroke="var(--c)" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M6.7 -0.4 L7.4 -4.25 L3 -1.75 Z M-6.7 0.4 L-7.4 4.25 L-3 1.75 Z" fill="var(--c)" stroke="var(--c)" stroke-width="1" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <svg id="art" viewBox="0 0 120 120">
+          <defs>
+            <g id="bot">
+              <line x1="60" y1="20" x2="60" y2="32" stroke="#4a5166" stroke-width="4"/>
+              <circle class="bot-body" cx="60" cy="18" r="5"/>
+              <ellipse class="bot-body" cx="60" cy="74" rx="25" ry="18"/>
+              <rect class="dark" x="48" y="89" width="24" height="7" rx="2"/>
+              <ellipse class="dark" cx="60" cy="104" rx="10" ry="13"/>
+              <rect class="lite" x="58.5" y="94" width="3" height="20" rx="1"/>
+              <ellipse class="bot-body" cx="60" cy="45" rx="23" ry="15"/>
+              <ellipse class="dark" cx="60" cy="47" rx="17" ry="8"/>
+            </g>
+          </defs>
+          <!-- joining: the robot waits while the ring turns -->
+          <g class="pict p-joining"><g class="bob"><use href="#bot"/>
+            <circle class="lite" cx="53" cy="47" r="3"/><circle class="lite" cx="67" cy="47" r="3"/></g></g>
+          <!-- joined (no view yet): the robot in the viewer's own colour -->
+          <g class="pict p-joined"><g class="bob"><use href="#bot"/>
+            <circle class="lite" cx="53" cy="47" r="3.4"/><circle class="lite" cx="67" cy="47" r="3.4"/></g></g>
+          <!-- full: a room whose every place is taken -->
+          <g class="pict p-full">
+            <path class="amber-ink" d="M14 52 L60 18 L106 52 V108 H14 Z"/>
+            <g>
+              <circle class="dot" cx="32" cy="62" r="6"/><circle class="dot" cx="51" cy="62" r="6"/><circle class="dot" cx="70" cy="62" r="6"/><circle class="dot" cx="89" cy="62" r="6"/>
+              <circle class="dot" cx="32" cy="78" r="6"/><circle class="dot" cx="51" cy="78" r="6"/><circle class="dot" cx="70" cy="78" r="6"/><circle class="dot" cx="89" cy="78" r="6"/>
+              <circle class="dot" cx="32" cy="94" r="6"/><circle class="dot" cx="51" cy="94" r="6"/><circle class="dot" cx="70" cy="94" r="6"/><circle class="dot" cx="89" cy="94" r="6"/>
+            </g>
+          </g>
+          <!-- closed: a shut door with a padlock -->
+          <g class="pict p-closed">
+            <rect class="ink" x="30" y="14" width="52" height="96" rx="3"/>
+            <path class="ink" d="M20 110 H100"/>
+            <circle cx="72" cy="64" r="3.5" fill="var(--fg)"/>
+            <path class="red-ink" d="M76 66 v-10 a10 10 0 0 1 20 0 v10"/>
+            <rect class="red" x="70" y="64" width="32" height="26" rx="4"/>
+            <circle cx="86" cy="75" r="3.5" fill="#0d0f14"/><rect x="84.5" y="76" width="3" height="8" fill="#0d0f14"/>
+          </g>
+          <!-- idle: the robot fell asleep; a touch or a key wakes it -->
+          <g class="pict p-idle">
+            <g opacity=".75"><use href="#bot"/>
+              <path class="ink" d="M48 48 h10 M62 48 h10" stroke-width="3"/></g>
+            <path class="zz" d="M96 8 A13 13 0 1 0 108 28 A10 10 0 1 1 96 8 Z" fill="#c9cfe0"/>
+            <g class="tap" transform="translate(70 70)">
+              <circle class="ripple" cx="16" cy="10" r="12"/>
+              <g class="hand"><path d="M13 10 a4 4 0 0 1 8 0 v14 l9 2 a5 5 0 0 1 4 6 l-2 12 h-20 l-8 -12 a3.5 3.5 0 0 1 5 -5 l4 4 z"
+                fill="var(--fg)" stroke="#0d0f14" stroke-width="2" stroke-linejoin="round"/></g>
+            </g>
+          </g>
+          <!-- busy: too many devices on one network -->
+          <g class="pict p-busy">
+            <g class="wave"><path class="amber-ink" d="M38 30 a32 32 0 0 1 44 0"/><path class="amber-ink" d="M47 40 a19 19 0 0 1 26 0"/></g>
+            <circle class="amber" cx="60" cy="48" r="4.5"/>
+            <rect class="ink" x="10" y="64" width="24" height="42" rx="4"/><rect class="ink" x="40" y="64" width="24" height="42" rx="4"/>
+            <rect class="ink" x="72" y="70" width="38" height="26" rx="3"/><path class="ink" d="M66 104 H116"/>
+          </g>
+          <!-- slow: wait a while; the hourglass runs -->
+          <g class="pict p-slow">
+            <path class="ink" d="M34 14 H86 M34 106 H86"/>
+            <path class="amber-ink" d="M40 16 C40 44 58 50 58 60 C58 70 40 76 40 104 M80 16 C80 44 62 50 62 60 C62 70 80 76 80 104"/>
+            <path class="amber sand-top" d="M46 30 H74 C72 44 62 50 60 58 C58 50 48 44 46 30 Z"/>
+            <rect class="amber sand-fall" x="58.8" y="60" width="2.4" height="32"/>
+            <path class="amber sand-bot" d="M44 102 H76 C74 92 66 88 60 86 C54 88 46 92 44 102 Z"/>
+          </g>
+        </svg>
+      </div>
+    </div>
+    <svg id="hold" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="15" stroke="rgba(13,15,20,.7)"/><circle class="arc" cx="20" cy="20" r="15"/>
+    </svg>
+  </div>
+  <div id="controls">
+    <div id="pad" class="off" tabindex="0" role="application" aria-label="Joystick. Arrow keys or W A S D also move."
+      aria-describedby="say">
+      <div id="knob"><span id="num"></span></div>
+      <svg id="tap" class="tap" viewBox="0 0 50 50" aria-hidden="true">
+        <circle class="ripple" cx="20" cy="12" r="11"/>
+        <g class="hand"><path d="M17 12 a4 4 0 0 1 8 0 v14 l9 2 a5 5 0 0 1 4 6 l-2 12 h-20 l-8 -12 a3.5 3.5 0 0 1 5 -5 l4 4 z"
+          fill="#e8eaf0" stroke="#0d0f14" stroke-width="2" stroke-linejoin="round"/></g>
+      </svg>
+    </div>
+    <svg id="keys" viewBox="0 0 96 64" aria-hidden="true">
+      <g id="k-u"><rect x="34" y="1" width="28" height="28" rx="5"/><path d="M48 8 L56 20 H40 Z"/></g>
+      <g id="k-l"><rect x="2" y="34" width="28" height="28" rx="5"/><path d="M9 48 L21 40 V56 Z"/></g>
+      <g id="k-d"><rect x="34" y="34" width="28" height="28" rx="5"/><path d="M48 55 L56 43 H40 Z"/></g>
+      <g id="k-r"><rect x="66" y="34" width="28" height="28" rx="5"/><path d="M87 48 L75 40 V56 Z"/></g>
+    </svg>
+  </div>
+  <footer>No account, no cookies, nothing is stored. The connection passes through Cloudflare.</footer>
+  <p id="say" class="sr" role="status" aria-live="polite"></p>
 </main>
 <script src="pov.js"></script>
 <script>
@@ -38,32 +258,73 @@ const DEV_URL = "ws://127.0.0.1:8770/ws";
 const useDev = new URLSearchParams(location.search).get("dev") === "1" &&
   (location.hostname === "localhost" || location.hostname === "127.0.0.1");
 const URL_ = useDev ? DEV_URL : WS_URL;
-const RETRY_MS = 10000, RECONNECT_MS = 2500, SEND_MS = 100;
+const SHOW_NUMBERS = true;           // the viewer's number on the knob (shared contract, section 3)
+const RETRY_MS = 10000, BUSY_MS = 30000, SLOW_MS = 60000;
+// A socket that ends while joined: try again after 1 s, then every 2.5 s with the same key; the relay holds the
+// robot for 8 s. The view stays up for those 8 s; after 30 s of failed tries the room counts as closed.
+const RECONNECT_FIRST_MS = 1000, RECONNECT_MS = 2500, HOLD_VIEW_MS = 8000, RECONNECT_FOR_MS = 30000;
+const SEND_MS = 100, LOOK_MS = 20000;
+
+// One random key per page load, in this variable only (no cookie, no storage). With it a reconnect gets the same robot.
+const KEY = (() => {
+  try {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    return Array.from(b, (v) => (v < 16 ? "0" : "") + v.toString(16)).join("");
+  } catch (e) { return ""; }   // no crypto: a plain join, as before
+})();
+
+// What a screen reader hears for each state (hidden text; nothing here is shown).
+const SAY = {
+  joining: "Connecting to Nel's room. Please wait.",
+  joined: "You are in Nel's room as robot number {n}. Move with the joystick, the arrow keys or W A S D.",
+  full: "The room is full. The page tries again by itself.",
+  closed: "The room is closed now. The page tries again by itself.",
+  idle: "You were taken out for not moving. Touch the joystick or press an arrow key to come back.",
+  busy: "Too many devices from this network. The page tries again by itself.",
+  slow: "Too many joins right now. The page waits a minute and tries again.",
+};
 
 const $ = (id) => document.getElementById(id);
-const pad = $("pad"), knob = $("knob");
+const app = $("app"), pad = $("pad"), knob = $("knob"), num = $("num"), say = $("say"), ring = $("ring");
 const povEl = $("pov"), pov = !!window.NelPov && NelPov.init(povEl);   // false: no pov.js or no WebGL
-let povOn = false, lastLook = 0;   // povOn: the first "state" message has arrived on this join
-const LOOK_MS = 20000;
 
-let ws = null, state = "connecting", retryTimer = null, wantJoin = true;
+let ws = null, live = false;         // live: this socket got "joined"
+let state = "joining", wantJoin = true, retryTimer = null, holdTimer = null, dropAt = 0, hold = false;
+let myN = 0, myColor = "";
+let povOn = false, lastLook = 0;     // povOn: the first "state" message of this join has arrived
 let stick = { x: 0, y: 0 }, lastSentZero = true, peak = null;
 
 function hsv2rgb(h, s, v) {          // same as Unity's Color.HSVToRGB(h, s, v)
+  h = h - Math.floor(h);
   const i = Math.floor(h * 6) % 6, f = h * 6 - Math.floor(h * 6);
   const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
   const [r, g, b] = [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i];
   return "rgb(" + [r, g, b].map((c) => Math.round(c * 255)).join(",") + ")";
 }
 
-// The page has no words (the owner's choice). A state is shown by the joystick alone:
-// dimmed while not joined, normal when joined, and the knob wears the robot's colour.
-function show(color) {
-  pad.classList.toggle("off", state !== "joined");
-  knob.style.background = state === "joined" && color ? color : "";
-  if (state !== "joined" && (povOn || (pov && povEl.style.display === "block"))) {
-    if (pov) { NelPov.stop(); povEl.style.display = "none"; }
-    povOn = false;
+function viewOff() {
+  if (povOn) { povOn = false; if (pov) NelPov.stop(); }
+  app.classList.remove("view");
+}
+
+// Shows the state: the picture (data-state), the ring, the stick, the knob and the screen-reader line.
+// wait: the time to the next try, for the draining ring.
+function show(wait) {
+  const joined = state === "joined";
+  app.setAttribute("data-state", state);
+  app.classList.toggle("hold", hold);
+  pad.classList.toggle("off", !joined && state !== "idle");
+  if (joined) app.style.setProperty("--me", myColor);
+  num.textContent = joined && SHOW_NUMBERS && myN ? String(myN) : "";
+  if (!joined) viewOff();
+  const text = joined ? SAY.joined.replace("{n}", String(myN)) : SAY[state];
+  if (say.textContent !== text) say.textContent = text;
+  if (wait) {   // restart the drain
+    ring.style.setProperty("--wait", wait + "ms");
+    ring.classList.remove("run");
+    void ring.getBoundingClientRect();
+    ring.classList.add("run");
   }
 }
 
@@ -72,57 +333,89 @@ function schedule(ms) {
   retryTimer = setTimeout(connect, ms);
 }
 
+function endReconnect() {
+  dropAt = 0; hold = false;
+  clearTimeout(holdTimer); holdTimer = null;
+}
+
+// A state that waits and then tries again by itself (full, closed, busy, slow), or one that waits for the viewer (idle).
+function setState(s, wait) {
+  state = s;
+  endReconnect();
+  show(wait);
+  if (wait) schedule(wait); else clearTimeout(retryTimer);
+}
+
+function forget(s) {
+  if (!s) return;
+  s.onclose = s.onerror = s.onmessage = s.onopen = null;
+  try { s.close(); } catch (e) {}
+}
+
 function connect() {
   clearTimeout(retryTimer);
-  if (ws) { ws.onclose = ws.onerror = ws.onmessage = ws.onopen = null; try { ws.close(); } catch (e) {} }
-  if (state !== "joined") { state = "connecting"; show(); }
+  forget(ws); ws = null; live = false;
+  if (state !== "joined") { state = "joining"; show(); }   // "joined" here: a reconnect that keeps the view
   let sock;
-  try { sock = new WebSocket(URL_); } catch (e) { return fail(); }
+  try { sock = new WebSocket(URL_); } catch (e) { return failed(); }
   ws = sock;
-  sock.onopen = () => { if (wantJoin) sock.send(JSON.stringify({ t: "join" })); };
+  sock.onopen = () => { if (wantJoin) sock.send(JSON.stringify(KEY ? { t: "join", k: KEY } : { t: "join" })); };
   sock.onmessage = (ev) => {
+    if (ws !== sock) return;
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (!m || typeof m !== "object") return;
     if (m.t === "joined") {
-      state = "joined";
-      show(hsv2rgb(+m.hue || 0, 0.65, 0.95));
-      if (pov) { try { NelPov.setMe(m.n, m.hue); } catch (e) { povOn = false; } }
+      live = true; state = "joined"; endReconnect();
+      myN = Number.isInteger(m.n) ? m.n : 0;
+      myColor = hsv2rgb(+m.hue || 0, 0.65, 0.95);
+      show();
+      if (pov) { try { NelPov.setMe(m.n, m.hue); } catch (e) { viewOff(); } }
     } else if (m.t === "state") {
-      if (pov && state === "joined") {
+      if (pov && live && state === "joined") {
         if (!povOn) {   // first state of this join: show the view, controls become view-relative
-          povOn = true; povEl.style.display = "block";
+          povOn = true; app.classList.add("view");
           NelPov.setStick(stick.x, stick.y); NelPov.start();
         }
         NelPov.onState(m);
       }
-    } else if (m.t === "full") {
-      state = "full"; show(); schedule(RETRY_MS);
-    } else if (m.t === "closed") {
-      state = "closed"; show(); schedule(RETRY_MS);
-    } else if (m.t === "slow") {
-      state = "slow"; show(); schedule(60000);
-    } else if (m.t === "idle") {
-      state = "idle"; wantJoin = false; show();   // a touch or a movement key rejoins
-    }
+    } else if (m.t === "full") setState("full", RETRY_MS);
+    else if (m.t === "closed") setState("closed", RETRY_MS);
+    else if (m.t === "slow") setState("slow", SLOW_MS);
+    else if (m.t === "idle") { wantJoin = false; setState("idle"); }   // a touch or a movement key rejoins
   };
   sock.onerror = () => {};
   sock.onclose = (ev) => {
     if (ws !== sock) return;
-    if (ev && ev.code === 1013 && state === "connecting") {   // too many sockets from this address
-      state = "busy"; show(); schedule(30000);   // too many devices on one network
-    } else if (state === "joined") { state = "connecting"; show(); schedule(RECONNECT_MS); }
-    else if (state === "connecting") fail();
+    const wasLive = live;
+    ws = null; live = false;
+    if (ev && ev.code === 1013 && !wasLive) setState("busy", BUSY_MS);   // too many sockets from one address
+    else if (wasLive && state === "joined") dropped();
+    else if (state === "joined" || state === "joining") failed();
   };
 }
 
-function fail() {
-  state = "closed";
-  show();
-  schedule(RETRY_MS);
+// A socket that never joined ended, or could not be made.
+function failed() {
+  if (dropAt && Date.now() - dropAt < RECONNECT_FOR_MS) schedule(RECONNECT_MS);
+  else setState("closed", RETRY_MS);
 }
 
-function rejoin() { wantJoin = true; state = "connecting"; show(); connect(); }
+// The socket ended while joined: keep the view for a moment and come back with the same key.
+function dropped() {
+  dropAt = Date.now(); hold = true;
+  show();
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => {
+    holdTimer = null; hold = false;
+    if (state === "joined" && !live) state = "joining";
+    show();
+  }, HOLD_VIEW_MS);
+  schedule(RECONNECT_FIRST_MS);
+}
 
-// ---- stick: touch pad and keyboard ----
+function rejoin() { wantJoin = true; endReconnect(); state = "joining"; connect(); }
+
+// ---- stick: touch pad, mouse and keyboard ----
 let padId = null, keys = {};
 function setStick(x, y) {
   const len = Math.hypot(x, y);
@@ -130,51 +423,71 @@ function setStick(x, y) {
   stick = { x, y };
   if (povOn) NelPov.setStick(x, y);
   if (x !== 0 || y !== 0) peak = stick;   // a quick flick still sends its direction once
-  knob.style.left = (68 + x * 68) + "px";
-  knob.style.top = (68 - y * 68) + "px";
+  const r = pad.getBoundingClientRect(), travel = r.width * 0.31;
+  knob.style.transform = "translate(calc(-50% + " + (x * travel).toFixed(1) + "px), calc(-50% + " + (-y * travel).toFixed(1) + "px))";
 }
 function padMove(e) {
-  const r = pad.getBoundingClientRect(), R = r.width / 2;
-  setStick((e.clientX - (r.left + R)) / (R - 20), -(e.clientY - (r.top + R)) / (R - 20));
+  const r = pad.getBoundingClientRect(), R = r.width / 2, reach = Math.max(1, R * 0.8);
+  setStick((e.clientX - (r.left + R)) / reach, -(e.clientY - (r.top + R)) / reach);
 }
-pad.addEventListener("pointerdown", (e) => { if (state === "idle") rejoin(); padId = e.pointerId; pad.setPointerCapture(e.pointerId); padMove(e); e.preventDefault(); });
+function release() {
+  padId = null; keys = {}; markKeys(); setStick(0, 0);
+}
+pad.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (padId !== null && e.pointerId !== padId) return;   // a second finger does not take the stick
+  if (state === "idle") rejoin();
+  padId = e.pointerId;
+  try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+  padMove(e);
+});
 pad.addEventListener("pointermove", (e) => { if (e.pointerId === padId) padMove(e); });
 const padEnd = (e) => { if (e.pointerId === padId) { padId = null; setStick(0, 0); } };
 pad.addEventListener("pointerup", padEnd);
 pad.addEventListener("pointercancel", padEnd);
+pad.addEventListener("lostpointercapture", padEnd);
+// After an idle removal a touch anywhere on the stage also brings the robot back.
+$("stage").addEventListener("pointerdown", () => { if (state === "idle") rejoin(); });
 
+// e.code first, so W A S D work on every keyboard layout; e.key for the rest.
+const CODEMAP = { KeyW: "u", ArrowUp: "u", KeyS: "d", ArrowDown: "d", KeyA: "l", ArrowLeft: "l", KeyD: "r", ArrowRight: "r" };
 const KEYMAP = { w: "u", arrowup: "u", s: "d", arrowdown: "d", a: "l", arrowleft: "l", d: "r", arrowright: "r" };
+const keyOf = (e) => CODEMAP[e.code] || KEYMAP[String(e.key || "").toLowerCase()];
+function markKeys() { for (const k of ["u", "d", "l", "r"]) { const el = $("k-" + k); if (el) el.classList.toggle("on", !!keys[k]); } }
 function keyStick() {
-  const x = (keys.r ? 1 : 0) - (keys.l ? 1 : 0), y = (keys.u ? 1 : 0) - (keys.d ? 1 : 0);
-  setStick(x, y);
+  markKeys();
+  setStick((keys.r ? 1 : 0) - (keys.l ? 1 : 0), (keys.u ? 1 : 0) - (keys.d ? 1 : 0));
 }
 addEventListener("keydown", (e) => {
-  const k = KEYMAP[e.key.toLowerCase()]; if (!k) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = keyOf(e); if (!k) return;
   if (state === "idle") rejoin();
   keys[k] = true; keyStick(); e.preventDefault();
 });
 addEventListener("keyup", (e) => {
-  const k = KEYMAP[e.key.toLowerCase()]; if (!k) return;
+  const k = keyOf(e); if (!k) return;
   keys[k] = false; keyStick(); e.preventDefault();
 });
-addEventListener("blur", () => { keys = {}; padId = null; setStick(0, 0); });
+addEventListener("blur", release);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") release(); });
 
 // Leaving the page takes the robot out at once. Without this a browser can keep the page and its
 // socket alive after the viewer went to another address, and the robot stood in the room until the idle limit.
 addEventListener("pagehide", () => {
   clearTimeout(retryTimer);
-  const s = ws; ws = null;
+  endReconnect();
+  const s = ws; ws = null; live = false;
   if (s) {
     s.onclose = s.onerror = s.onmessage = s.onopen = null;
     try { if (s.readyState === 1) s.send(JSON.stringify({ t: "leave" })); s.close(); } catch (e) {}
   }
-  state = "connecting"; show();
+  state = "joining"; show();
 });
 addEventListener("pageshow", (e) => { if (e.persisted) rejoin(); });   // back from the browser's page cache
 
 // about 10 sends a second while the stick is held, one zero on release
 setInterval(() => {
-  if (state !== "joined" || !ws || ws.readyState !== 1) return;
+  if (state !== "joined" || !live || !ws || ws.readyState !== 1) return;
   let s = peak || stick;
   if (povOn) {   // the view turns the stick into a world direction; a flick shorter than one send goes through it too
     if (peak) { NelPov.setStick(peak.x, peak.y); s = NelPov.getStick(); NelPov.setStick(stick.x, stick.y); }
@@ -192,6 +505,7 @@ setInterval(() => {
   lastSentZero = zero;
 }, SEND_MS);
 
+show();
 connect();
 </script>
 </body>
